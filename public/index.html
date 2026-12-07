@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HakkaGo 都會客語通</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #38bdf8;
+      --accent-2: #34d399;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 16px 16px 64px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 700; font-size: 1.15rem; }
+    .streak { color: #fbbf24; font-weight: 600; font-size: 0.95rem; }
+    select, button, input, textarea {
+      font-family: inherit;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      padding: 8px 12px;
+      font-size: 0.95rem;
+    }
+    button {
+      cursor: pointer;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 700;
+      border: none;
+    }
+    button.secondary {
+      background: #334155;
+      color: var(--text);
+      font-weight: 500;
+    }
+    button.success {
+      background: var(--accent-2);
+      color: #064e3b;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin: 14px 0;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    .pinyin { color: var(--accent); font-weight: 600; margin: 6px 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+    .badge {
+      display: inline-block;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      margin-right: 6px;
+      margin-top: 6px;
+    }
+    .feedback {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.35);
+    }
+    textarea { width: 100%; min-height: 70px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <div class="brand">HakkaGo 都會客語通</div>
+        <div class="streak" id="streakText">🔥 連續打卡 3 天</div>
+      </div>
+      <select id="dialectSelect" aria-label="選擇腔調">
+        <option value="sixien">四縣腔</option>
+        <option value="hailu">海陸腔</option>
+      </select>
+    </header>
+
+    <div class="tabs">
+      <button id="tabPractice">🚇 通勤微學習</button>
+      <button id="tabCommunity" class="secondary">💬 都會職場樹洞</button>
+    </div>
+
+    <section id="practiceSection"></section>
+    <section id="communitySection" style="display:none;"></section>
+  </div>
+
+  <script>
+    let state = { lessons: [], user: null, posts: [] };
+    let dialect = 'sixien';
+    let activeLesson = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+
+    async function loadState() {
+      const res = await fetch('/api/state');
+      state = await res.json();
+      renderHeader();
+      renderPractice();
+      renderCommunity();
+    }
+
+    function renderHeader() {
+      document.getElementById('streakText').textContent =
+        `🔥 連續打卡 ${state.user.streakDays} 天｜已收集 ${state.user.cards.length} 張卡`;
+    }
+
+    function renderPractice() {
+      const el = document.getElementById('practiceSection');
+      if (!activeLesson) {
+        el.innerHTML = `
+          <div class="card">
+            <div class="muted">捷運通勤 3～4 分鐘・選一站開始練習</div>
+            ${state.lessons.map(l => `
+              <div class="card" style="margin-top:12px; background:#0f172a;">
+                <div><strong>${l.station}</strong>（約 ${l.minutes} 分鐘）</div>
+                <div style="margin:4px 0 10px;">${l.title}</div>
+                <button onclick="startLesson('${l.id}')">開始闖關</button>
+              </div>
+            `).join('')}
+            <div style="margin-top:12px;">
+              <div class="muted">已解鎖都會卡牌：</div>
+              ${state.user.cards.map(c => `<span class="badge">${c}</span>`).join('')}
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      el.innerHTML = `
+        <div class="card">
+          <button class="secondary" onclick="activeLesson = null; renderPractice();">← 返回站點列表</button>
+          <h3 style="margin:12px 0 4px;">${activeLesson.title}</h3>
+          <div class="muted">${activeLesson.station}</div>
+        </div>
+        ${activeLesson.items.map((item, idx) => {
+          const d = item[dialect];
+          return `
+            <div class="card" id="card-${item.id}">
+              <div class="muted">第 ${idx + 1} 題・國語情境：${item.mandarin}</div>
+              <div style="font-size:1.15rem; font-weight:700; margin-top:6px;">${d.hanzi}</div>
+              <div class="pinyin">${d.pinyin}</div>
+              <div class="row">
+                <button class="secondary" onclick="speakText('${d.hanzi}', 1)">🔊 聽發音</button>
+                <button class="secondary" onclick="speakText('${d.hanzi}', 0.75)">🐢 0.75x 慢速</button>
+                <button class="success" onclick="recordAndEval('${item.id}', '${d.hanzi.replace(/'/g, "\\'")}')">🎙️ 錄音跟讀評分</button>
+              </div>
+              <div id="fb-${item.id}"></div>
+            </div>
+          `;
+        }).join('')}
+        <button class="success" style="width:100%; padding:12px;" onclick="finishLesson('${activeLesson.id}')">
+          ✅ 完成本關打卡並抽卡
+        </button>
+      `;
+    }
+
+    function speakText(text, rate) {
+      if (!('speechSynthesis' in window)) {
+        alert('此瀏覽器不支援語音合成，請參考客語拼音練習。');
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'zh-TW';
+      utter.rate = rate;
+      window.speechSynthesis.speak(utter);
+    }
+
+    async function recordAndEval(itemId, targetText) {
+      const fbEl = document.getElementById(`fb-${itemId}`);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        await submitEval(itemId, targetText);
+        return;
+      }
+      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          audioChunks = [];
+          mediaRecorder = new MediaRecorder(stream);
+          mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+          mediaRecorder.onstop = async () => {
+            stream.getTracks().forEach(t => t.stop());
+            await submitEval(itemId, targetText);
+          };
+          mediaRecorder.start();
+          fbEl.innerHTML = `<div class="feedback">🔴 錄音中（約 3 秒後自動評分，或再次點擊停止）...</div>`;
+          setTimeout(() => {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+              mediaRecorder.stop();
+            }
+          }, 3000);
+        } catch {
+          await submitEval(itemId, targetText);
+        }
+      } else {
+        mediaRecorder.stop();
+      }
+    }
+
+    async function submitEval(itemId, targetText) {
+      const fbEl = document.getElementById(`fb-${itemId}`);
+      const res = await fetch('/api/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetText })
+      });
+      const data = await res.json();
+      fbEl.innerHTML = `
+        <div class="feedback">
+          <strong>評分：${data.score} 分</strong> — ${data.feedback}
+        </div>
+      `;
+    }
+
+    function startLesson(id) {
+      activeLesson = state.lessons.find(l => l.id === id) || null;
+      renderPractice();
+    }
+
+    async function finishLesson(lessonId) {
+      const res = await fetch('/api/complete-lesson', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lessonId })
+      });
+      const data = await res.json();
+      state.user = data.user;
+      renderHeader();
+      alert(`打卡成功！解鎖卡牌：「${data.unlockedCard}」`);
+      activeLesson = null;
+      renderPractice();
+    }
+
+    function renderCommunity() {
+      const el = document.getElementById('communitySection');
+      el.innerHTML = `
+        <div class="card">
+          <h3 style="margin:0 0 6px;">匿名職場語音／文字樹洞</h3>
+          <div class="muted">不用怕同事誤會搞小團體，在這裡用客語分享現代生活與職場心情。</div>
+          <div class="row">
+            <input id="postAuthor" placeholder="匿名代號（例：內湖科技客家人）" style="flex:1;" />
+            <select id="postDialect">
+              <option value="四縣腔">四縣腔</option>
+              <option value="海陸腔">海陸腔</option>
+            </select>
+          </div>
+          <textarea id="postContent" placeholder="輸入一句客語或國語對照，分享今天的職場小事..."></textarea>
+          <div class="row">
+            <button onclick="createPost()">發布匿名動態</button>
+          </div>
+        </div>
+        ${state.posts.map(p => `
+          <div class="card">
+            <div><strong>${p.author}</strong> <span class="badge">${p.dialect}</span></div>
+            <p style="margin:8px 0;">${p.content}</p>
+            <button class="secondary" onclick="clapPost(${p.id})">👏 拍拍手 (${p.claps})</button>
+          </div>
+        `).join('')}
+      `;
+    }
+
+    async function createPost() {
+      const author = document.getElementById('postAuthor').value;
+      const dialectVal = document.getElementById('postDialect').value;
+      const content = document.getElementById('postContent').value;
+      const res = await fetch('/api/posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ author, dialect: dialectVal, content })
+      });
+      if (!res.ok) {
+        alert('請先輸入內容再發布');
+        return;
+      }
+      const data = await res.json();
+      state.posts = data.posts;
+      renderCommunity();
+    }
+
+    async function clapPost(id) {
+      const res = await fetch(`/api/posts/${id}/clap`, { method: 'POST' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const idx = state.posts.findIndex(p => p.id === id);
+      if (idx !== -1) state.posts[idx] = data.post;
+      renderCommunity();
+    }
+
+    document.getElementById('dialectSelect').addEventListener('change', (e) => {
+      dialect = e.target.value;
+      renderPractice();
+    });
+
+    document.getElementById('tabPractice').addEventListener('click', () => {
+      document.getElementById('practiceSection').style.display = 'block';
+      document.getElementById('communitySection').style.display = 'none';
+      document.getElementById('tabPractice').classList.remove('secondary');
+      document.getElementById('tabCommunity').classList.add('secondary');
+    });
+
+    document.getElementById('tabCommunity').addEventListener('click', () => {
+      document.getElementById('practiceSection').style.display = 'none';
+      document.getElementById('communitySection').style.display = 'block';
+      document.getElementById('tabCommunity').classList.remove('secondary');
+      document.getElementById('tabPractice').classList.add('secondary');
+    });
+
+    loadState();
+  </script>
+</body>
+</html>

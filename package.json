@@ -1,0 +1,12 @@
+{
+  "name": "hakkago-mvp",
+  "version": "1.0.0",
+  "description": "都會客語通 MVP - 適合通勤上班族的客語微學習平台",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
